@@ -1,11 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, FileText, CheckCircle2, Loader2, XCircle, Clock, Trash2, InboxIcon, Search, Settings, Download } from 'lucide-react';
-import { message, Popconfirm } from 'antd';
-import styles from './Knowledge.module.css';
+import {
+  Upload, FileText, CheckCircle2, Loader2, XCircle, Clock, Trash2,
+  Search, Settings, Download, ArrowUpRight
+} from 'lucide-react';
+import { motion } from 'framer-motion';
+import { PageHeader } from '../../components/PageHeader';
+import { Button } from '../../components/Button';
+import { Badge } from '../../components/Badge';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadingState } from '../../components/LoadingState';
+import { Pagination } from '../../components/Pagination';
+import { useToast } from '../../components/Toast';
 import type { Document, DocumentListResponse } from './types';
-import SearchModal from './SearchModal';
-import SettingsModal from './SettingsModal';
 import { hermesApi } from '../../services/api';
 
 const PAGE_SIZE = 20;
@@ -25,18 +32,24 @@ const formatDateTime = (dateString: string) => {
 };
 
 const StatusBadge: React.FC<{ status: Document['status'] }> = ({ status }) => {
-  const config: Record<string, { label: string; icon: React.ElementType; color: string }> = {
-    waiting: { label: '等待中', icon: Clock,        color: '#737373' },
-    running: { label: '处理中', icon: Loader2,      color: '#F59E0B' },
-    success: { label: '已完成', icon: CheckCircle2, color: '#20cfc6' },
-    failed:  { label: '失败',   icon: XCircle,      color: '#ef4444' },
+  const config: Record<string, { label: string; variant: 'default' | 'warning' | 'success' | 'danger' }> = {
+    waiting: { label: '等待中', variant: 'default' },
+    running: { label: '处理中', variant: 'warning' },
+    success: { label: '已完成', variant: 'success' },
+    failed:  { label: '失败',   variant: 'danger' },
   };
-  const { label, icon: Icon, color } = config[status] ?? config['waiting'];
+  const { label, variant } = config[status] ?? config['waiting'];
+  const isRunning = status === 'running';
   return (
-    <span className={styles.statusBadge} style={{ color }}>
-      <Icon size={12} className={status === 'running' ? styles.spinIcon : ''} />
-      {label}
-    </span>
+    <Badge variant={variant} dot>
+      <span className="flex items-center gap-1">
+        {isRunning && <Loader2 size={11} className="animate-spin-slow" />}
+        {!isRunning && status === 'success' && <CheckCircle2 size={11} />}
+        {!isRunning && status === 'failed' && <XCircle size={11} />}
+        {!isRunning && status === 'waiting' && <Clock size={11} />}
+        {label}
+      </span>
+    </Badge>
   );
 };
 
@@ -45,15 +58,15 @@ const Knowledge: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pagination, setPagination] = useState({
     current: 1,
     pageSize: PAGE_SIZE,
     total: 0,
     totalPages: 0,
   });
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const navigate = useNavigate();
+  const { success: toastSuccess, error: toastError } = useToast();
   const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const fetchDocuments = async (page = 1, pageSize = PAGE_SIZE, silent = false) => {
@@ -79,12 +92,12 @@ const Knowledge: React.FC = () => {
           pollTimer.current = setTimeout(() => fetchDocuments(page, pageSize, true), 3000);
         }
       } else if (!silent) {
-        message.error('获取文档列表失败');
+        toastError('获取文档列表失败');
         setDocuments([]);
       }
     } catch (error) {
       if (!silent) {
-        message.error('获取文档列表失败');
+        toastError('获取文档列表失败');
         console.error('Failed to fetch documents:', error);
         setDocuments([]);
       }
@@ -108,18 +121,17 @@ const Knowledge: React.FC = () => {
     input.onchange = async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
-
       setUploading(true);
       try {
         const response = await hermesApi.uploadDocument(file);
         if (response.success) {
-          message.success(response.message || '文件上传成功');
+          toastSuccess(response.message || '文件上传成功');
           fetchDocuments(pagination.current, pagination.pageSize);
         } else {
-          message.error('文件上传失败');
+          toastError('文件上传失败');
         }
       } catch (error) {
-        message.error('文件上传失败，请重试');
+        toastError('文件上传失败，请重试');
         console.error('Upload failed:', error);
       } finally {
         setUploading(false);
@@ -142,7 +154,7 @@ const Knowledge: React.FC = () => {
     try {
       const response = await hermesApi.deleteDocument(docId);
       if (response.success) {
-        message.success(response.message || '文档删除成功');
+        toastSuccess(response.message || '文档删除成功');
         const newTotal = pagination.total - 1;
         const newTotalPages = Math.ceil(newTotal / pagination.pageSize);
         const targetPage = pagination.current > newTotalPages && newTotalPages > 0
@@ -150,13 +162,14 @@ const Knowledge: React.FC = () => {
           : pagination.current;
         fetchDocuments(targetPage, pagination.pageSize);
       } else {
-        message.error('文档删除失败');
+        toastError('文档删除失败');
       }
     } catch (error) {
-      message.error('文档删除失败，请重试');
+      toastError('文档删除失败，请重试');
       console.error('Delete failed:', error);
     } finally {
       setDeletingId(null);
+      setConfirmDeleteId(null);
     }
   };
 
@@ -165,161 +178,155 @@ const Knowledge: React.FC = () => {
   };
 
   return (
-    <div className={styles.container}>
-      {searchOpen && <SearchModal onClose={() => setSearchOpen(false)} />}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+    >
+      <PageHeader
+        title="知识库"
+        description="管理上传的知识库文档，支持 txt/md/json/pdf/word/jpg/png/jpeg/wav 格式。"
+      >
+        <Button variant="secondary" size="md" icon={<Search size={16} />} onClick={() => navigate('/search')}>
+          知识检索
+        </Button>
+        <Button variant="secondary" size="md" icon={<Settings size={16} />} onClick={() => navigate('/settings')}>
+          设置
+        </Button>
+        <Button variant="primary" size="md" icon={<Upload size={16} />} onClick={handleUpload} loading={uploading}>
+          {uploading ? '上传中...' : '上传文件'}
+        </Button>
+      </PageHeader>
 
-      <div className={styles.header}>
-        <div className={styles.headerTop}>
-          <div className={styles.titleGroup}>
-            <h1>知识库</h1>
-            <button className={styles.iconBtn} onClick={() => setSettingsOpen(true)} title="知识库设置">
-              <Settings size={15} />
-            </button>
-          </div>
-          <div className={styles.headerActions}>
-            <button className={styles.actionBtn} onClick={() => setSearchOpen(true)}>
-              <Search size={14} />
-              知识检索
-            </button>
-            <button
-              className={styles.actionBtnPrimary}
-              onClick={handleUpload}
-              disabled={uploading}
-            >
-              <Upload size={14} />
-              {uploading ? '上传中...' : '上传文件'}
-            </button>
-          </div>
-        </div>
-        <p style={{ color: '#737373', fontSize: '14px', marginBottom: '24px' }}>
-          管理上传的知识库文档，支持txt/md/json/pdf/word/jpg/png/jpeg/wav格式。
-        </p>
-      </div>
-
-      <div className={styles.panel}>
-        {loading ? (
-          <div className={styles.loadingState}>
-            <Loader2 size={32} className={styles.spinIcon} />
-            <div style={{ marginTop: '12px', color: '#525252' }}>加载中...</div>
-          </div>
-        ) : !documents || documents.length === 0 ? (
-          <div className={styles.emptyState}>
-            <InboxIcon size={40} strokeWidth={1} className={styles.emptyIcon} />
-            <div className={styles.emptyTitle}>暂无文档</div>
-            <div className={styles.emptyDesc}>请点击右上角「上传文件」添加您的第一个知识库文档</div>
-          </div>
-        ) : (
-          <>
-            <div className={styles.tableWrapper}>
-              <table className={styles.fileTable}>
+      {loading ? (
+        <LoadingState text="加载文档列表..." />
+      ) : documents.length === 0 ? (
+        <EmptyState
+          title="暂无文档"
+          description="请点击右上角「上传文件」添加您的第一个知识库文档。"
+          actionLabel="上传文件"
+          actionIcon={<Upload size={16} />}
+          onAction={handleUpload}
+        />
+      ) : (
+        <div className="bg-white rounded-xl border border-slate-200/80 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
               <thead>
-                <tr>
-                  <th>文件名</th>
-                  <th>文件类型</th>
-                  <th>标签</th>
-                  <th>状态</th>
-                  <th>大小</th>
-                  <th>分块数量</th>
-                  <th>上传时间</th>
-                  <th>原文件</th>
-                  <th>操作</th>
+                <tr className="border-b border-slate-100 bg-slate-50/80">
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">文件名</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">类型</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">标签</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">状态</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">大小</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">分块</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">上传时间</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">原文件</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider w-20">操作</th>
                 </tr>
               </thead>
-              <tbody>
-                {documents.map((doc) => (
-                  <tr
-                    key={doc.id}
-                    className={`${styles.fileRow} ${doc.status !== 'success' ? styles.fileRowDisabled : ''}`}
-                    onClick={() => {
-                      if (doc.status === 'success') {
-                        sessionStorage.setItem(`doc_name_${doc.id}`, doc.filename || '未命名文件');
-                        navigate(`/knowledge/${doc.id}`);
-                      }
-                    }}
-                    style={{ cursor: doc.status === 'success' ? 'pointer' : 'default' }}
-                  >
-                    <td>
-                      <div className={styles.fileName}>
-                        <FileText size={14} className={styles.fileIcon} />
-                        <span className={styles.fileNameLink}>{doc.filename || '未命名文件'}</span>
-                      </div>
-                    </td>
-                    <td>
-                      <span className={styles.typeBadge}>{(doc.file_type || 'unknown').toUpperCase()}</span>
-                    </td>
-                    <td>
-                      <div className={styles.labelCell}>
-                        {doc.labels && doc.labels.length > 0
-                          ? doc.labels.map(l => <span key={l.id} className={styles.labelBadge}>{l.name}</span>)
-                          : <span className={styles.labelEmpty}>-</span>
+              <tbody className="divide-y divide-slate-50">
+                {documents.map((doc) => {
+                  const isSuccess = doc.status === 'success';
+                  const isConfirming = confirmDeleteId === doc.id;
+                  return (
+                    <tr
+                      key={doc.id}
+                      className={`group transition-colors duration-150 ${isSuccess ? 'hover:bg-slate-50/80 cursor-pointer' : 'opacity-50 cursor-default'}`}
+                      onClick={() => {
+                        if (isSuccess) {
+                          sessionStorage.setItem(`doc_name_${doc.id}`, doc.filename || '未命名文件');
+                          navigate(`/knowledge/${doc.id}`);
                         }
-                      </div>
-                    </td>
-                    <td><StatusBadge status={doc.status || 'waiting'} /></td>
-                    <td className={styles.mono}>{formatFileSize(doc.file_size || 0)}</td>
-                    <td className={styles.mono}>{doc.chunk_count || 0}</td>
-                    <td className={styles.mono}>{doc.created_at ? formatDateTime(doc.created_at) : '-'}</td>
-                    <td onClick={e => e.stopPropagation()}>
-                      {doc.download_url ? (
-                        <button className={styles.downloadBtn} title="下载原文件" onClick={() => handleDownload(doc.download_url!)}>
-                          <Download size={14} />
-                        </button>
-                      ) : '-'}
-                    </td>
-                    <td onClick={e => e.stopPropagation()}>
-                      <Popconfirm
-                        title="确认删除此文档？"
-                        // description="删除后将无法恢复"
-                        onConfirm={() => handleDelete(doc.id)}
-                        okText="确认删除"
-                        cancelText="取消"
-                        okButtonProps={{ danger: true }}
-                        disabled={deletingId === doc.id}
-                      >
-                        <button
-                          className={styles.deleteBtn}
-                          disabled={deletingId === doc.id}
-                          title="删除文件"
-                        >
-                          {deletingId === doc.id
-                            ? <Loader2 size={13} className={styles.spinIcon} />
-                            : <Trash2 size={13} />
+                      }}
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <FileText size={15} className="text-slate-400 flex-shrink-0" />
+                          <span className={`font-medium truncate max-w-[200px] ${isSuccess ? 'text-slate-700 group-hover:text-primary-600 transition-colors' : 'text-slate-500'}`}>
+                            {doc.filename || '未命名文件'}
+                          </span>
+                          {isSuccess && <ArrowUpRight size={13} className="text-slate-300 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-mono font-medium border border-slate-200">
+                          {(doc.file_type || 'unknown').toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex flex-wrap gap-1">
+                          {doc.labels && doc.labels.length > 0
+                            ? doc.labels.map(l => (
+                                <span key={l.id} className="inline-flex px-2 py-0.5 rounded-full bg-primary-50 text-primary-600 text-[11px] font-medium border border-primary-100">
+                                  {l.name}
+                                </span>
+                              ))
+                            : <span className="text-slate-300 text-xs">-</span>
                           }
-                        </button>
-                      </Popconfirm>
-                    </td>
-                  </tr>
-                ))}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <StatusBadge status={doc.status || 'waiting'} />
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{formatFileSize(doc.file_size || 0)}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{doc.chunk_count || 0}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{doc.created_at ? formatDateTime(doc.created_at) : '-'}</td>
+                      <td className="px-5 py-3.5" onClick={e => e.stopPropagation()}>
+                        {doc.download_url ? (
+                          <button
+                            onClick={() => handleDownload(doc.download_url!)}
+                            className="w-7 h-7 flex items-center justify-center rounded-lg bg-primary-50 text-primary-500 hover:bg-primary-100 hover:text-primary-600 transition-colors cursor-pointer border border-primary-100"
+                            title="下载原文件"
+                          >
+                            <Download size={14} />
+                          </button>
+                        ) : (
+                          <span className="text-slate-300 text-xs">-</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5" onClick={e => e.stopPropagation()}>
+                        {isConfirming ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => handleDelete(doc.id)}
+                              disabled={deletingId === doc.id}
+                              className="px-2 py-1 rounded-md bg-danger-50 text-danger-600 text-[11px] font-medium hover:bg-danger-100 transition-colors cursor-pointer border border-danger-100 disabled:opacity-40"
+                            >
+                              {deletingId === doc.id ? <Loader2 size={11} className="animate-spin-slow" /> : '确认'}
+                            </button>
+                            <button
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-md bg-slate-50 text-slate-500 text-[11px] font-medium hover:bg-slate-100 transition-colors cursor-pointer border border-slate-200"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDeleteId(doc.id)}
+                            className="w-7 h-7 flex items-center justify-center rounded-lg bg-danger-50 text-danger-500 hover:bg-danger-100 hover:text-danger-600 transition-colors cursor-pointer border border-danger-100 opacity-0 group-hover:opacity-100"
+                            title="删除文件"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-            </div>
-
-            {pagination.totalPages > 1 && (
-              <div className={styles.pagination}>
-                <button
-                  className={styles.pageBtn}
-                  onClick={() => handlePageChange(pagination.current - 1)}
-                  disabled={pagination.current === 1}
-                >
-                  上一页
-                </button>
-                <div className={styles.pageInfo}>
-                  第 {pagination.current} / {pagination.totalPages} 页，共 {pagination.total} 条
-                </div>
-                <button
-                  className={styles.pageBtn}
-                  onClick={() => handlePageChange(pagination.current + 1)}
-                  disabled={pagination.current === pagination.totalPages}
-                >
-                  下一页
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+          </div>
+          <Pagination
+            current={pagination.current}
+            totalPages={pagination.totalPages}
+            total={pagination.total}
+            onChange={handlePageChange}
+          />
+        </div>
+      )}
+    </motion.div>
   );
 };
 
