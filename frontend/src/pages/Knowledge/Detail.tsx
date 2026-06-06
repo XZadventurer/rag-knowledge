@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Copy, Check, FileSearch, Loader2, XCircle } from 'lucide-react';
-import styles from './Detail.module.css';
+import { ArrowLeft, Copy, Check, FileSearch, XCircle, FileText, Calendar, Hash } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Card } from '../../components/Card';
+import { Button } from '../../components/Button';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadingState } from '../../components/LoadingState';
+import { Pagination } from '../../components/Pagination';
+import { useToast } from '../../components/Toast';
 import type { Chunk } from './types';
 import { hermesApi } from '../../services/api';
 
@@ -18,22 +24,36 @@ const ChunkCard: React.FC<{ chunk: Chunk }> = ({ chunk }) => {
   };
 
   return (
-    <div className={styles.chunkCard}>
-      <div className={styles.chunkHeader}>
-        <span className={styles.chunkIndex}>#{chunk.chunk_index}</span>
-        <span className={styles.chunkId}>{chunk.id}</span>
-        <button className={styles.copyBtn} onClick={handleCopy} title="复制 Chunk ID">
+    <Card hover={false} padding="none" className="overflow-hidden border-slate-200/60">
+      <div className="flex items-center gap-3 px-5 py-3 bg-slate-50/60 border-b border-slate-100">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-mono font-medium">
+          <Hash size={10} />
+          {chunk.chunk_index}
+        </span>
+        <span className="text-xs font-mono text-primary-600 font-medium truncate flex-1">{chunk.id}</span>
+        <button
+          onClick={handleCopy}
+          className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer border ${
+            copied
+              ? 'bg-success-50 text-success-600 border-success-200'
+              : 'bg-white text-slate-400 border-slate-200 hover:text-primary-500 hover:border-primary-200'
+          }`}
+          title="复制 Chunk ID"
+        >
           {copied ? <Check size={13} /> : <Copy size={13} />}
         </button>
       </div>
-      <div className={styles.chunkContent}>{chunk.content}</div>
-    </div>
+      <div className="px-5 py-4 text-sm text-slate-600 leading-relaxed whitespace-pre-wrap break-words">
+        {chunk.content}
+      </div>
+    </Card>
   );
 };
 
 const KnowledgeBaseDetail: React.FC = () => {
   const { fileId } = useParams<{ fileId: string }>();
   const navigate = useNavigate();
+  useToast(); // keep hook available
   const [chunks, setChunks] = useState<Chunk[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,72 +107,69 @@ const KnowledgeBaseDetail: React.FC = () => {
   };
 
   return (
-    <div className={styles.container}>
-      <div className={styles.mainPanel}>
-        <div className={styles.header}>
-          <button className={styles.backBtn} onClick={() => navigate('/knowledge')}>
-            <ArrowLeft size={15} />
-            返回知识库
-          </button>
-          <div className={styles.fileTitle}>
-            <span className={styles.fileTitleText}>{filename || fileId}</span>
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+    >
+      {/* Breadcrumb + Header */}
+      <div className="mb-6">
+        <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={() => navigate('/knowledge')} className="mb-3 -ml-2">
+          返回知识库
+        </Button>
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-primary-50 flex items-center justify-center border border-primary-100">
+            <FileText size={20} className="text-primary-500" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-800 truncate">{filename || fileId}</h1>
             {!loading && !error && pagination.total > 0 && (
-              <span className={styles.chunkCount}>{pagination.total} 个分块</span>
+              <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                <Calendar size={11} />
+                共 {pagination.total} 个分块
+              </p>
             )}
           </div>
         </div>
-
-        {loading ? (
-          <div className={styles.loadingState}>
-            <Loader2 size={32} className={styles.spinIcon} />
-            <div style={{ marginTop: '12px', color: '#525252' }}>加载中...</div>
-          </div>
-        ) : error ? (
-          <div className={styles.emptyState}>
-            <XCircle size={40} strokeWidth={1} className={styles.errorIcon} />
-            <div className={styles.emptyTitle}>{error}</div>
-          </div>
-        ) : chunks.length === 0 ? (
-          <div className={styles.emptyState}>
-            <FileSearch size={40} strokeWidth={1} className={styles.emptyIcon} />
-            <div className={styles.emptyTitle}>暂无分块数据</div>
-            <div className={styles.emptyDesc}>该文件尚未完成向量化处理</div>
-          </div>
-        ) : (
-          <>
-            <div className={styles.chunkList}>
-              {chunks.map(chunk => (
-                <ChunkCard key={chunk.id} chunk={chunk} />
-              ))}
-            </div>
-            {pagination.totalPages > 1 && (
-              <div className={styles.pagination}>
-                <button
-                  className={styles.pageBtn}
-                  onClick={() => handlePageChange(pagination.current - 1)}
-                  disabled={pagination.current === 1}
-                >
-                  上一页
-                </button>
-                <div className={styles.pageInfo}>
-                  第 {pagination.current} / {pagination.totalPages} 页，共 {pagination.total} 条
-                </div>
-                <button
-                  className={styles.pageBtn}
-                  onClick={() => handlePageChange(pagination.current + 1)}
-                  disabled={pagination.current === pagination.totalPages}
-                >
-                  下一页
-                </button>
-              </div>
-            )}
-          </>
-        )}
       </div>
-    </div>
+
+      {loading ? (
+        <LoadingState text="加载分块数据..." />
+      ) : error ? (
+        <EmptyState
+          icon={<XCircle size={28} className="text-danger-500" />}
+          title={error}
+          description="请返回知识库重试"
+          actionLabel="返回知识库"
+          onAction={() => navigate('/knowledge')}
+        />
+      ) : chunks.length === 0 ? (
+        <EmptyState
+          icon={<FileSearch size={28} className="text-slate-400" />}
+          title="暂无分块数据"
+          description="该文件尚未完成向量化处理"
+          actionLabel="返回知识库"
+          onAction={() => navigate('/knowledge')}
+        />
+      ) : (
+        <>
+          <div className="space-y-3">
+            {chunks.map(chunk => (
+              <ChunkCard key={chunk.id} chunk={chunk} />
+            ))}
+          </div>
+          <div className="mt-5">
+            <Pagination
+              current={pagination.current}
+              totalPages={pagination.totalPages}
+              total={pagination.total}
+              onChange={handlePageChange}
+            />
+          </div>
+        </>
+      )}
+    </motion.div>
   );
 };
 
 export default KnowledgeBaseDetail;
-
-
